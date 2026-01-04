@@ -1,0 +1,15 @@
+# Oral Cancer Detection - Image Receiver Server
+# Python dependencies for Raspberry Pi 5
+
+Flask>=2.3.0
+Werkzeug>=2.3.0
+
+# Optional: Image processing (uncomment if needed)
+# Pillow>=10.0.0
+
+# Optional: For ML model integration (uncomment as needed)
+# numpy>=1.24.0
+# opencv-python>=4.8.0
+# tensorflow>=2.13.0
+# torch>=2.0.0
+

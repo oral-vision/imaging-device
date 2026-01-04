@@ -1,0 +1,4 @@
+# USB Image Receiver dependencies
+pyserial>=3.5
+flask>=2.0
+
