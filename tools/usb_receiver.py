@@ -251,11 +251,19 @@ HTML_TEMPLATE = """
 
 
 class USBStreamReceiver:
-    def __init__(self, port, baud_rate=115200, output_dir="captures", web_port=8080):
+    def __init__(self, port, baud_rate=115200, output_dir=None, web_port=8080):
         self.port = port
         self.baud_rate = baud_rate
-        self.output_dir = Path(output_dir)
+        
+        # Default to captures/ folder next to this script
+        if output_dir is None:
+            script_dir = Path(__file__).parent.resolve()
+            self.output_dir = script_dir / "captures"
+        else:
+            self.output_dir = Path(output_dir).resolve()
+        
         self.output_dir.mkdir(parents=True, exist_ok=True)
+        print(f"[Setup] Captures will be saved to: {self.output_dir}")
         self.serial_conn = None
         self.capture_count = 0
         self.web_port = web_port
@@ -349,17 +357,45 @@ class USBStreamReceiver:
     def _receive_data(self, end_marker):
         """Receive base64 data until end marker."""
         base64_data = []
-        self.serial_conn.timeout = 30  # Increase timeout for data
+        self.serial_conn.timeout = 5  # 5 second timeout per line
+        lines_received = 0
+        lines_skipped = 0
+        empty_count = 0
+        max_empty = 10  # Give up after 10 empty reads (timeouts)
         
         while True:
-            line = self.serial_conn.readline().decode('utf-8', errors='ignore').strip()
+            try:
+                line = self.serial_conn.readline().decode('utf-8', errors='ignore').strip()
+            except Exception as e:
+                print(f"[Error] Serial read error: {e}")
+                break
+            
+            if not line:
+                # Empty line due to timeout
+                empty_count += 1
+                if empty_count >= max_empty:
+                    print(f"[Warning] Timeout waiting for data (received {lines_received} lines so far)")
+                    break
+                continue
+            
+            empty_count = 0  # Reset on valid data
             
             if line == end_marker:
                 break
-            elif line and re.match(r'^[A-Za-z0-9+/=]+$', line):
+            elif re.match(r'^[A-Za-z0-9+/=]+$', line):
                 base64_data.append(line)
+                lines_received += 1
+            else:
+                # Non-base64 line (probably debug output) - skip it
+                lines_skipped += 1
+                if lines_skipped <= 3:  # Only print first few skipped lines
+                    print(f"[Debug] Skipped: {line[:60]}...")
         
         self.serial_conn.timeout = 1  # Reset timeout
+        
+        if lines_received == 0:
+            print(f"[Warning] No base64 lines received (skipped {lines_skipped} non-base64 lines)")
+        
         return ''.join(base64_data)
     
     def _serial_reader(self):
@@ -398,13 +434,16 @@ class USBStreamReceiver:
                     if base64_str:
                         try:
                             image_data = base64.b64decode(base64_str)
+                            print(f"[Capture] Decoded {len(image_data)} bytes successfully")
                             # Update the current frame as well
                             with self.frame_lock:
                                 self.current_frame = image_data
                             # Save to disk
                             self.save_image(image_data, expected_size)
                         except Exception as e:
-                            print(f"Capture decode error: {e}")
+                            print(f"[Capture] Decode error: {e}")
+                    else:
+                        print(f"[Capture] ERROR: No base64 data received! Check serial connection.")
                     continue
                 
                 # Print debug messages from ESP32 (ignore protocol markers)
@@ -495,8 +534,8 @@ Then open http://localhost:8080 in your browser to view the stream.
     )
     parser.add_argument(
         '--output', '-o',
-        default='captures',
-        help='Output directory for captured images (default: captures)'
+        default=None,
+        help='Output directory for captured images (default: tools/captures/)'
     )
     parser.add_argument(
         '--web-port', '-w',
