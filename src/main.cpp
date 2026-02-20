@@ -17,15 +17,16 @@
 #include <Arduino.h>
 #include <Wire.h>
 #include <SPI.h>
-#include <ArduCAM.h>
-#include "memorysaver.h"
-#include "config.h"
-
-// Conditional includes based on mode
+// Include WiFi/HTTPClient before ArduCAM so C++ stdlib headers (e.g. <memory>) are
+// processed without ArduCAM's swap(type,i,j) macro, which conflicts with std::swap.
 #if !USB_DEBUG_MODE
 #include <WiFi.h>
 #include <HTTPClient.h>
 #endif
+#include <ArduCAM.h>
+#undef swap  // ArduCAM defines swap(type,i,j); restore normal swap for rest of TU
+#include "memorysaver.h"
+#include "config.h"
 
 // ============================================
 // Base64 Encoding (for USB debug mode)
@@ -95,6 +96,7 @@ uint32_t lastImageSize = 0;  // Size of last captured image for final capture
 
 #if !USB_DEBUG_MODE
 bool wifiConnected = false;
+unsigned long lastDebugStatusTime = 0;  // For periodic status when DEBUG_SERIAL
 #endif
 
 // Image buffer
@@ -125,9 +127,16 @@ void debugPrintf(const char* format, ...);
 void setup() {
     // Initialize serial
     Serial.begin(SERIAL_BAUD_RATE);
-    while (!Serial && millis() < 3000); // Wait up to 3 seconds for serial
-    delay(1000);
-    
+    unsigned long serialWaitStart = millis();
+    while (!Serial && millis() - serialWaitStart < 3000) {}  // Wait up to 3s for USB
+    delay(500);
+    #if DEBUG_SERIAL
+    if (Serial) {
+        Serial.println("[DBG] Serial ready (USB connected)");
+    }
+    // If Serial is false here, USB likely not connected; debug logs will be dropped.
+    #endif
+
     #if USB_DEBUG_MODE
     Serial.println("\n\n=================================");
     Serial.println("Oral Cancer Detection Camera");
@@ -213,18 +222,28 @@ void loop() {
         }
     }
     #else
-    // WiFi Mode: Original behavior - capture while held
+    // WiFi Mode: capture while button held, send to server
+    #if DEBUG_SERIAL && (DEBUG_STATUS_INTERVAL_MS > 0)
+    unsigned long now = millis();
+    if (now - lastDebugStatusTime >= DEBUG_STATUS_INTERVAL_MS) {
+        lastDebugStatusTime = now;
+        int ws = (int)WiFi.status();
+        const char* wsStr = (ws == WL_CONNECTED) ? "connected" : (ws == WL_IDLE_STATUS) ? "idle" : (ws == WL_NO_SSID_AVAIL) ? "no_ssid" : (ws == WL_CONNECT_FAILED) ? "failed" : (ws == WL_CONNECTION_LOST) ? "lost" : "other";
+        debugPrintf("[DBG] Status: WiFi=%s(%d) lastCap#=%lu", wsStr, ws, captureSequence);
+    }
+    #endif
     if (buttonHeld) {
         unsigned long currentTime = millis();
         if (currentTime - lastCaptureTime >= CAPTURE_INTERVAL_MS) {
             lastCaptureTime = currentTime;
-            
-            debugPrintf("\n[Capture #%lu]", ++captureSequence);
-            
+            captureSequence++;
+            debugPrintf("\n[DBG] Button held - capture #%lu (WiFi=%s)", captureSequence, wifiConnected ? "OK" : "NO");
+            debugPrintf("[Capture #%lu]", captureSequence);
+
             uint32_t imageSize = 0;
             if (captureImage(&imageSize)) {
                 debugPrintf("Image captured: %lu bytes", imageSize);
-                
+                debugPrintf("[DBG] Sending to server...");
                 if (sendImageToServer(imageBuffer, imageSize)) {
                     debugPrint("Image sent successfully!");
                 } else {
@@ -267,8 +286,10 @@ void setupWiFi() {
         debugPrint("WiFi connected!");
         debugPrintf("IP Address: %s", WiFi.localIP().toString().c_str());
         debugPrintf("Signal Strength: %d dBm", WiFi.RSSI());
+        debugPrintf("[DBG] Server URL: http://%s:%d%s", SERVER_IP, SERVER_PORT, UPLOAD_ENDPOINT);
     } else {
         debugPrint("\nWiFi connection failed!");
+        debugPrintf("[DBG] WiFi.status()=%d (see WL_* in WiFi library)", (int)WiFi.status());
         debugPrint("System will continue but cannot send images.");
     }
 }
@@ -545,13 +566,16 @@ bool sendCaptureOverUSB(uint8_t* data, uint32_t size) {
 // ============================================
 #if !USB_DEBUG_MODE
 bool sendImageToServer(uint8_t* data, uint32_t size) {
+    int wifistat = (int)WiFi.status();
+    debugPrintf("[DBG] sendImageToServer: size=%lu wifiConnected=%d WiFi.status()=%d", (unsigned long)size, (int)wifiConnected, wifistat);
     if (!wifiConnected || WiFi.status() != WL_CONNECTED) {
         debugPrint("WiFi not connected!");
+        debugPrintf("[DBG] WL_CONNECTED=3; other: WL_IDLE=0 WL_NO_SSID_AVAIL=1 WL_SCAN=2 WL_CONNECT_FAILED=4 WL_CONNECTION_LOST=6");
         return false;
     }
-    
+
     HTTPClient http;
-    
+
     // Build URL
     String url = String("http://") + SERVER_IP + ":" + SERVER_PORT + UPLOAD_ENDPOINT;
     debugPrintf("Sending to: %s", url.c_str());
@@ -605,9 +629,12 @@ bool sendImageToServer(uint8_t* data, uint32_t size) {
         String response = http.getString();
         debugPrintf("Server response: %s", response.c_str());
         http.end();
-        return (httpResponseCode == 200 || httpResponseCode == 201);
+        bool ok = (httpResponseCode == 200 || httpResponseCode == 201);
+        if (!ok) debugPrintf("[DBG] HTTP not 200/201 - check server");
+        return ok;
     } else {
         debugPrintf("HTTP Error: %s", http.errorToString(httpResponseCode).c_str());
+        debugPrintf("[DBG] Check: server reachable? Same network? Firewall?");
         http.end();
         return false;
     }

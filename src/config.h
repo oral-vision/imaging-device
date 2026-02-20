@@ -12,14 +12,14 @@
 // WiFi Configuration (only used when USB_DEBUG_MODE is false)
 // Connect to Raspberry Pi 5 Access Point
 // ============================================
-#define WIFI_SSID "OralVisionAP"
-#define WIFI_PASSWORD "oralvision2026"
+#define WIFI_SSID "SpectrumSetup-1D"
+#define WIFI_PASSWORD "eaglemobile629"
 
 // ============================================
 // Server Configuration (Raspberry Pi 5)
 // The RPi5 acts as both the WiFi AP and the server
 // ============================================
-#define SERVER_IP "192.168.4.1"  // RPi5 Access Point IP (fixed)
+#define SERVER_IP "192.168.1.179"  // RPi5 Access Point IP (fixed)
 #define SERVER_PORT 5000
 #define UPLOAD_ENDPOINT "/upload"
 
@@ -62,6 +62,8 @@
 // ============================================
 #define DEBUG_SERIAL true
 #define SERIAL_BAUD_RATE 115200
+// How often to print status line when idle (ms); 0 = disable
+#define DEBUG_STATUS_INTERVAL_MS 10000
 
 #endif // CONFIG_H
 

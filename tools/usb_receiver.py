@@ -476,12 +476,23 @@ class USBStreamReceiver:
         
         try:
             # Run Flask server (blocks until Ctrl+C)
+            # Use 127.0.0.1 on Windows to avoid "socket forbidden" errors with 0.0.0.0
+            import sys
+            host = '127.0.0.1' if sys.platform == 'win32' else '0.0.0.0'
             self.app.run(
-                host='0.0.0.0',
+                host=host,
                 port=self.web_port,
                 threaded=True,
                 use_reloader=False
             )
+        except OSError as e:
+            if '10013' in str(e) or 'forbidden' in str(e).lower() or 'access' in str(e).lower():
+                print(f"\nERROR: Cannot bind to port {self.web_port}. This can happen on Windows when")
+                print("  the port is reserved, in use, or blocked. Try a different port:")
+                print(f"  python usb_receiver.py --port {self.port} --web-port 5000")
+                print("  Then open http://localhost:5000 in your browser.")
+            else:
+                raise
         except KeyboardInterrupt:
             print("\n\nStopping receiver...")
         finally:
